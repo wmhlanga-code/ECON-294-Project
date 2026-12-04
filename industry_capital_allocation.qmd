@@ -2,7 +2,7 @@
 title: "How Does Industry Affect Corporate Financial Strategy?"
 subtitle: "A data look at nine South African companies in telecoms, banking and food retail"
 author: "Wethu Mhlanga"
-date: "December 2026"
+date: today
 output:
   format: 
     html:
@@ -317,7 +317,7 @@ So how do companies in different industries make these decisions? **Their busine
 - *Ratios:* return on equity, net debt to EBITDA and dividend payout ratio.
 - *Income statement* (banks and Pick n Pay only): total revenue.
 
-Every figure in the dataset was checked against the figures shown on StockAnalysis.com using a comparison script, which is included with the data files, and I checked selected figures by hand.
+Every figure in the dataset was checked against the figures shown on StockAnalysis.com, and I checked selected figures by hand.
 
 **Building the variables.** All amounts are in millions of rand. Revenue for the non-banks is free cash flow divided by the free-cash-flow margin; for the banks it is total revenue. Investment intensity is capital expenditure divided by revenue. Leverage is total assets divided by total equity. Return on assets is net income divided by total assets. The payout ratio is dividends paid divided by net income, calculated only in profitable years. The cash shortfall is capital expenditure plus dividends plus buybacks, minus operating cash flow.
 
