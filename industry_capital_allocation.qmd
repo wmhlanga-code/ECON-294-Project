@@ -1,0 +1,333 @@
+---
+title: "How Does Industry Affect Corporate Financial Strategy?"
+subtitle: "A data look at nine South African companies in telecoms, banking and food retail"
+author: "Wethu Mhlanga"
+date: "December 2026"
+output:
+  format: 
+    html:
+      toc: true
+      toc-depth: 2
+      embed-resources: true
+---
+
+```{r setup, include=FALSE}
+# Hide the code in the report; it is printed in full in the appendix
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", dpi = 200)
+
+library(dplyr)    # data wrangling
+library(tidyr)    # reshaping tables
+library(readr)    # reading CSV files
+library(ggplot2)  # plots
+library(scales)   # percentage labels on axes
+library(knitr)    # tables
+
+# One colour per industry, used in every chart
+industry_colours <- c(Telecom = "#2F6DB5", Bank = "#C2571A", Retail = "#3A8F5C")
+theme_set(theme_minimal(base_size = 10))
+
+# Load the dataset: one row per company per year
+data <- read_csv("panel.csv", show_col_types = FALSE)
+
+# Put industries in a fixed order and give companies readable names
+data$sector <- factor(data$sector, levels = c("Telecom", "Bank", "Retail"))
+full_names <- c(MTN = "MTN", VOD = "Vodacom", TKG = "Telkom",
+                SBK = "Standard Bank", FSR = "FirstRand", ABG = "Absa",
+                SHP = "Shoprite", PIK = "Pick n Pay", SPP = "SPAR")
+data$name <- factor(full_names[data$firm], levels = full_names)
+
+# Note: 'leverage' (total assets / total equity) and 'roa' (profit / total assets)
+# are worked out from the balance sheet in build_data.R
+```
+
+## The big question
+
+Every year, a company has to decide what to do with the cash it earns. It can **invest** in new equipment, stores or networks. It can **pay shareholders** through dividends or share buybacks. Or it can **pay off debt**.
+
+This report asks: **how do companies in different industries make financial decisions, including investment and capital allocation decisions, based on their business models and risk profiles?** I look at three well-known South African companies, **MTN** (mobile networks), **Standard Bank** (banking) and **Shoprite** (supermarkets). I compare each with two rivals in the same industry. If industry matters, companies in the same industry should behave alike, and companies in different industries should behave differently.
+
+**The data:** 9 companies, 5 years each (roughly 2021 to 2026), so `r nrow(data)` company-years in total. The figures come from each company's published accounts (cash-flow statement, balance sheet and income statement), collected through StockAnalysis.com (see References).
+
+## 1. Where does the money go?
+
+```{r fig1, fig.width=7.2, fig.height=3.1}
+# Step 1: add up each company's spending over all five years
+totals <- data |>
+  group_by(sector, name) |>
+  summarise(Investment    = sum(capex),
+            Dividends     = sum(divs, na.rm = TRUE),
+            Buybacks      = sum(buyback),
+            `Debt repaid` = sum(debt_rep))
+
+# Step 2: turn the table "long" (one row per company per type of spending)
+totals_long <- pivot_longer(totals, cols = Investment:`Debt repaid`,
+                            names_to = "use", values_to = "amount")
+
+# Step 3: work out each type as a share of the company's total
+totals_long <- totals_long |>
+  group_by(name) |>
+  mutate(share = amount / sum(amount))
+
+# Keep the bars in a sensible order
+totals_long$use <- factor(totals_long$use,
+                          levels = c("Debt repaid", "Buybacks", "Dividends", "Investment"))
+
+# Step 4: draw one horizontal stacked bar per company
+ggplot(totals_long, aes(x = share, y = name, fill = use)) +
+  geom_col() +
+  facet_grid(sector ~ ., scales = "free_y", space = "free_y") +
+  scale_x_continuous(labels = percent) +
+  scale_fill_manual(values = c(Investment = "#1F3A5F", Dividends = "#7FA7D1",
+                               Buybacks = "#C9D6E3", `Debt repaid` = "#B9B9B9")) +
+  labs(title = "Figure 1. How each company split its spending, 2021–2026",
+       x = "Share of total spending", y = NULL, fill = NULL) +
+  theme(legend.position = "top")
+```
+
+```{r shares}
+# Average shares by industry, used in the text below
+industry_shares <- totals_long |>
+  group_by(sector, use) |>
+  summarise(avg = mean(share))
+telecom_invest <- industry_shares$avg[industry_shares$sector == "Telecom" & industry_shares$use == "Investment"]
+bank_divs      <- industry_shares$avg[industry_shares$sector == "Bank" & industry_shares$use == "Dividends"]
+```
+
+The three industries look very different:
+
+- **Mobile networks reinvest.** About `r percent(telecom_invest, 1)` of their spending goes back into the business, on masts, fibre and spectrum. A network that stops investing quickly loses customers.
+- **Banks pay shareholders.** About `r percent(bank_divs, 1)` of their spending goes on dividends. A bank's real "investment" is the loans it makes, so it spends little on physical things.
+- **Supermarkets sit in between.** Shoprite invests in new stores, but its rivals Pick n Pay and SPAR spent a large share of their cash paying down debt.
+
+## 2. Spending is set by industry, dividends are not
+
+```{r fig2, fig.width=7.2, fig.height=3.0}
+# Only use years with a profit (a payout ratio means nothing in a loss year)
+profitable_years <- filter(data, !is.na(payout_ni))
+
+ggplot(profitable_years, aes(x = capex_int, y = pmin(payout_ni, 1.2), colour = sector)) +
+  geom_point(size = 2.3) +
+  scale_colour_manual(values = industry_colours) +
+  scale_x_continuous(labels = percent) +
+  scale_y_continuous(labels = percent) +
+  labs(title = "Figure 2. Investment vs. dividends, each dot is one company in one year",
+       x = "Investment as a share of revenue",
+       y = "Dividends as a share of profit",
+       colour = NULL) +
+  theme(legend.position = "top")
+```
+
+In Figure 2, each dot is one company in one year. Reading **left to right**, the industries split neatly: mobile networks invest 13–22% of their revenue, while banks and supermarkets invest less than 10%. Reading **bottom to top**, the colours overlap, so dividend policy doesn't follow industry.
+
+To put a number on this, I measured how much of the difference between companies is explained by industry alone (statisticians call this "R-squared").
+
+```{r tab1}
+# How much of each measure is explained by industry? (R-squared: 0 = none, 1 = all)
+
+investment_model <- lm(capex_int ~ sector, data = data)
+investment_r2    <- summary(investment_model)$r.squared
+
+profit_model <- lm(roa ~ sector, data = data)
+profit_r2    <- summary(profit_model)$r.squared
+
+dividend_model <- lm(payout_ni ~ sector, data = data)
+dividend_r2    <- summary(dividend_model)$r.squared
+
+# Put the three results in a table
+table1 <- data.frame(
+  Measure = c("Investment as a share of revenue",
+              "Return on assets (profitability)",
+              "Dividends as a share of profit"),
+  `Explained by industry` = percent(c(investment_r2, profit_r2, dividend_r2), 1),
+  check.names = FALSE)
+
+kable(table1, caption = "Table 1. How much of the difference between companies is down to industry")
+```
+
+So **industry explains almost all of the differences in investment, but very little of the differences in dividends**. Dividends depend on how healthy each company is:
+
+- **Telkom** paid almost nothing after large write-downs in 2023.
+- **SPAR** stopped dividends in 2024–25 to pay down debt.
+- **Pick n Pay** fell into losses and all but stopped paying.
+- **MTN** kept its dividend steady in 2023 even though the collapse of the Nigerian naira cut its profits. That is why it paid out more than it earned that year.
+
+## 3. Can a computer guess the industry from the numbers alone?
+
+```{r fig3, fig.width=7.2, fig.height=3.2}
+# Step 1: describe each company with five numbers (medians over the five years)
+profile <- data |>
+  group_by(sector, name) |>
+  summarise(Investment = median(capex_int),
+            Profitability = median(roa),
+            Leverage = log(median(leverage, na.rm = TRUE)),
+            Dividends = median(div_rev, na.rm = TRUE),
+            Riskiness = sd(roa))                          # how much profits jump around
+
+# Step 2: put all five on the same scale, so no single number dominates
+numbers_only <- scale(profile[, 3:7])
+
+# Step 3: PCA squeezes five numbers down to two "summary scores" we can plot
+pca <- prcomp(numbers_only)
+
+# Step 4: k-means sorts the companies into 3 groups WITHOUT seeing their industry
+set.seed(42)
+groups <- kmeans(numbers_only, centers = 3, nstart = 50)
+
+# Step 5: put everything in one table for plotting
+plot_data <- data.frame(name = profile$name, sector = profile$sector,
+                        PC1 = pca$x[, 1], PC2 = pca$x[, 2],
+                        group = factor(groups$cluster))
+arrows <- data.frame(variable = rownames(pca$rotation),
+                     PC1 = pca$rotation[, 1] * 2.3, PC2 = pca$rotation[, 2] * 2.3)
+share_of_info <- summary(pca)$importance[2, 1:2]
+
+ggplot(plot_data, aes(x = PC1, y = PC2)) +
+  geom_segment(data = arrows, aes(x = 0, y = 0, xend = PC1, yend = PC2),
+               colour = "grey65", arrow = arrow(length = unit(0.12, "cm"))) +
+  geom_text(data = arrows, aes(label = variable), colour = "grey45", size = 2.6, vjust = -0.5) +
+  geom_point(aes(colour = sector, shape = group), size = 3) +
+  ggrepel::geom_text_repel(aes(label = name, colour = sector), size = 2.8,
+                           show.legend = FALSE, seed = 2) +
+  scale_colour_manual(values = industry_colours) +
+  labs(title = "Figure 3. Companies plotted by their financial 'fingerprint'",
+       x = paste0("Summary score 1 (", round(100 * share_of_info[1]), "% of the information)"),
+       y = paste0("Summary score 2 (", round(100 * share_of_info[2]), "% of the information)"),
+       colour = "Real industry", shape = "Computer's group")
+```
+
+```{r purity}
+# How many companies did the computer put in a group with their own industry?
+matches <- table(plot_data$group, plot_data$sector)
+correct <- sum(apply(matches, 1, max)) / nrow(plot_data)
+```
+
+I described each company with five numbers: how much it invests, how profitable it is, how much it borrows, how much it pays in dividends, and how much its profits jump around. I then used two machine-learning tools:
+
+- **PCA** (principal component analysis) squeezes the five numbers into two summary scores so every company fits on one chart. The grey arrows show which number pulls companies in which direction. Arrows pointing the same way move together.
+- **K-means clustering** sorted the companies into three groups **without being told their industry**.
+
+The computer's groups matched the real industries for **`r round(correct * nrow(plot_data))` of the 9 companies**. Banks sit far to the right because they borrow heavily and earn a small return on their huge balance sheets. Mobile networks sit to the left because they invest heavily. The one "mistake" is telling: **Shoprite** was grouped with the mobile networks rather than with Pick n Pay and SPAR. Shoprite is profitable and borrows moderately, while its two rivals were struggling with heavy debt. So **a company's financial habits mostly reveal its industry, but its health matters too.**
+
+## 4. Borrowing: what do the economic theories say?
+
+Economists have three main ideas about how companies choose between borrowing (debt) and using shareholders' money (equity):
+
+- **Modigliani and Miller:** in a perfect world, the mix doesn't matter, so there should be no pattern.
+- **Trade-off theory:** companies borrow up to the point where the tax savings from debt are outweighed by the risk of going bust. Profitable companies should borrow more.
+- **Pecking order:** companies use their own cash first, borrow second, and sell new shares only as a last resort. Profitable companies need to borrow less.
+
+```{r fig4, fig.width=3.55, fig.height=2.9, fig.show="hold", out.width="49%", fig.align="default"}
+# Figure 4a: typical leverage per company (total assets / total equity)
+leverage_by_firm <- data |>
+  filter(!is.na(leverage)) |>
+  group_by(sector, name) |>
+  summarise(leverage = median(leverage))
+
+ggplot(leverage_by_firm, aes(x = leverage, y = reorder(name, leverage), colour = sector)) +
+  geom_segment(aes(x = 0, xend = leverage, yend = name)) +
+  geom_point(size = 2.6) +
+  scale_colour_manual(values = industry_colours) +
+  labs(title = "Figure 4a. Borrowing levels",
+       x = "Rand of assets per rand of own money", y = NULL) +
+  theme(legend.position = "none")
+
+# Figure 4b: banks are left out, because their cash needs come from lending, not spending
+non_banks <- filter(data, sector != "Bank")
+
+ggplot(non_banks, aes(x = def_rev, y = ddebt_rev)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_smooth(method = "lm", colour = "grey25", fill = "grey85") +
+  geom_point(aes(colour = sector), size = 2) +
+  scale_colour_manual(values = industry_colours) +
+  scale_x_continuous(labels = percent) +
+  scale_y_continuous(labels = percent) +
+  labs(title = "Figure 4b. Shortfall vs. borrowing",
+       x = "Cash shortfall (share of revenue)",
+       y = "New borrowing (share of revenue)") +
+  theme(legend.position = "none")
+```
+
+```{r borrowing}
+# How much of each rand of cash shortfall was covered by new debt?
+debt_model <- lm(ddebt_rev ~ def_rev, data = non_banks)
+debt_slope <- coef(debt_model)["def_rev"]
+
+# How much of the difference in leverage is down to industry?
+leverage_r2 <- summary(lm(log(leverage) ~ sector, data = filter(data, !is.na(leverage))))$r.squared
+
+# Do more profitable companies borrow less? (controlling for industry)
+profit_model <- lm(netdebt_ebitda ~ roa + sector, data = non_banks)
+profit_effect <- coef(profit_model)["roa"]
+
+# In how many years did a company pay shareholders more than it had spare?
+years_overpaid <- sum(non_banks$payout_gt_fcf)
+```
+
+What the data shows:
+
+- **Borrowing levels follow industry, so Modigliani and Miller's "it doesn't matter" fails here.** Banks hold about 11 rand of assets for every rand of their own money, supermarkets about 4 to 8, and mobile networks only 2 to 3. Industry explains `r percent(leverage_r2)` of the difference. Banks are kept in check by regulators, and mobile networks keep debt low because of currency risk.
+- **Companies follow the pecking order, at least partly.** In Figure 4b, most dots sit left of zero: these companies made *more* cash than they spent and used the extra to pay down debt. About `r round(debt_slope * 100)` cents of every rand of shortfall or surplus showed up as a change in debt. A pure pecking order would predict the full rand (the dashed line). New shares were almost never issued. The one big exception was Pick n Pay, and only after it fell into losses.
+- **More profitable companies borrow less**, which fits the pecking order rather than the trade-off theory.
+- **Companies rarely borrow to pay dividends.** Payouts were bigger than spare cash in only `r years_overpaid` of `r nrow(non_banks)` company-years, all at struggling Telkom and Pick n Pay.
+
+## 5. What it all means
+
+So how do companies in different industries make these decisions? **Their business model shapes some choices, and their risk profile shapes others**:
+
+1. **Industry decides where the money goes.** MTN must keep reinvesting in its network. Standard Bank's main limit is the capital regulators require it to hold, so it pays out about 60% of its profit. Shoprite needs relatively little investment per rand of sales and grows store by store.
+2. **Each company's own health decides how much goes back to shareholders.** Healthy companies kept paying dividends, while struggling ones cut them, whatever their industry.
+3. **Borrowing follows industry and the pecking order.** Companies prefer their own cash, pay down debt when they can, and rarely sell new shares.
+
+**Things to keep in mind:** this is a small sample, 9 companies over 5 years, so the results show a pattern rather than prove a rule. A longer period, going back to 2016, can make the findings more stronger which is an area of exploration overtime.
+
+## References
+
+- MTN Group (2026a) *Financial results for the year ended 31 December 2025, dividend declaration and share buyback*. JSE SENS, 16 March. Available at: [https://senspdf.jse.co.za/documents/SENS_20260316_S518481.pdf](https://senspdf.jse.co.za/documents/SENS_20260316_S518481.pdf).
+- MTN Group (2026b) *FY25 results presentation transcript*. Johannesburg: MTN Group. Available at: [https://www.mtn.com/wp-content/uploads/2026/03/MTN-Group-FY-25-results-presentation-transcript-on-16-March-2026.pdf](https://www.mtn.com/wp-content/uploads/2026/03/MTN-Group-FY-25-results-presentation-transcript-on-16-March-2026.pdf).
+- MTN Group (2026c) *Interim results for the six months ended 30 June 2026*. JSE SENS, 24 August. Available at: [https://senspdf.jse.co.za/documents/SENS_20260824_S601752.pdf](https://senspdf.jse.co.za/documents/SENS_20260824_S601752.pdf).
+- Modigliani, F. and Miller, M.H. (1958) 'The cost of capital, corporation finance and the theory of investment', *American Economic Review*, 48(3), pp. 261–297. Available at: [https://www.jstor.org/stable/1809766](https://www.jstor.org/stable/1809766).
+- Myers, S.C. (1984) 'The capital structure puzzle', *Journal of Finance*, 39(3), pp. 575–592. Available at: [https://doi.org/10.1111/j.1540-6261.1984.tb03646.x](https://doi.org/10.1111/j.1540-6261.1984.tb03646.x).
+- Shyam-Sunder, L. and Myers, S.C. (1999) 'Testing static tradeoff against pecking order models of capital structure', *Journal of Financial Economics*, 51(2), pp. 219–244. Available at: [https://doi.org/10.1016/S0304-405X(98)00051-8](https://doi.org/10.1016/S0304-405X%2898%2900051-8).
+- Shoprite Holdings (2025) *Reviewed results for the 52 weeks ended 29 June 2025*. JSE SENS. Available at: [https://senspdf.jse.co.za/documents/2025/jse/isse/SHP/ye2025.pdf](https://senspdf.jse.co.za/documents/2025/jse/isse/SHP/ye2025.pdf).
+- Shoprite Holdings (2026) *Unaudited results for the 26 weeks ended 28 December 2025*. JSE SENS. Available at: [https://senspdf.jse.co.za/documents/2026/jse/isse/SHP/ie2026.pdf](https://senspdf.jse.co.za/documents/2026/jse/isse/SHP/ie2026.pdf).
+- Standard Bank Group (2026a) *Capital Markets Day 2026: financial outlook*. Johannesburg: Standard Bank Group. Available at: [https://www.standardbank.com/static_file/Investor%20Relations/CMD_2026/downloadable%20files/SBG-CMD-CFO.pdf](https://www.standardbank.com/static_file/Investor%20Relations/CMD_2026/downloadable%20files/SBG-CMD-CFO.pdf).
+- Standard Bank Group (2026b) *Standard Bank Group strategic update*. Johannesburg: Standard Bank Group. Available at: [https://careers.standardbank.com/sbg/standard-bank-group/newsroom/news-and-insights/standard-bank-group-strategic-update](https://careers.standardbank.com/sbg/standard-bank-group/newsroom/news-and-insights/standard-bank-group-strategic-update).
+- Standard Bank Group (2026c) *Interim results for the six months ended 30 June 2026*. JSE SENS. Available at: [https://senspdf.jse.co.za/documents/2026/jse/isse/SBK/SBGHY26.pdf](https://senspdf.jse.co.za/documents/2026/jse/isse/SBK/SBGHY26.pdf).
+- StockAnalysis.com (2026) *Absa Group (JSE:ABG): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/ABG/financials/](https://stockanalysis.com/quote/jse/ABG/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *FirstRand (JSE:FSR): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/FSR/financials/](https://stockanalysis.com/quote/jse/FSR/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *MTN Group (JSE:MTN): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/MTN/financials/](https://stockanalysis.com/quote/jse/MTN/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *Pick n Pay Stores (JSE:PIK): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/PIK/financials/](https://stockanalysis.com/quote/jse/PIK/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *Shoprite Holdings (JSE:SHP): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/SHP/financials/](https://stockanalysis.com/quote/jse/SHP/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *SPAR Group (JSE:SPP): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/SPP/financials/](https://stockanalysis.com/quote/jse/SPP/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *Standard Bank Group (JSE:SBK): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/SBK/financials/](https://stockanalysis.com/quote/jse/SBK/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *Telkom SA (JSE:TKG): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/TKG/financials/](https://stockanalysis.com/quote/jse/TKG/financials/) (Accessed: 3 December 2026).
+- StockAnalysis.com (2026) *Vodacom Group (JSE:VOD): financial statements and ratios*. Available at: [https://stockanalysis.com/quote/jse/VOD/financials/](https://stockanalysis.com/quote/jse/VOD/financials/) (Accessed: 3 December 2026).
+
+\
+
+## Appendix A: Data and methodology
+
+**Choosing the companies.** I chose MTN, Standard Bank and Shoprite as the main cases and added two Johannesburg Stock Exchange (JSE) rivals for each: Vodacom and Telkom in telecoms, FirstRand and Absa in banking, and Pick n Pay and SPAR in food retail. All nine are JSE-listed and report in South African rand, so the figures are directly comparable.
+
+**Collecting the data.** For each company I used its pages on StockAnalysis.com, which republishes standardised figures from S&P Global Market Intelligence. I took the five most recent financial years available (roughly 2021 to 2026, as year-ends differ between companies) from four pages:
+
+- *Cash-flow statement:* net income, operating cash flow, capital expenditure (including intangibles), dividends paid, share buybacks, net debt issued or repaid, new shares issued, free cash flow and free-cash-flow margin.
+- *Balance sheet:* total assets, total equity (including minority interests), total debt and cash.
+- *Ratios:* return on equity, net debt to EBITDA and dividend payout ratio.
+- *Income statement* (banks and Pick n Pay only): total revenue.
+
+Every figure in the dataset was checked against the figures shown on StockAnalysis.com using a comparison script, which is included with the data files, and I checked selected figures by hand.
+
+**Building the variables.** All amounts are in millions of rand. Revenue for the non-banks is free cash flow divided by the free-cash-flow margin; for the banks it is total revenue. Investment intensity is capital expenditure divided by revenue. Leverage is total assets divided by total equity. Return on assets is net income divided by total assets. The payout ratio is dividends paid divided by net income, calculated only in profitable years. The cash shortfall is capital expenditure plus dividends plus buybacks, minus operating cash flow.
+
+**Gaps and adjustments.** FirstRand's FY2022 dividend figure was missing from the source, so it is left blank rather than set to zero. Pick n Pay had negative equity in FY2024, so its leverage for that year is left out. Banks are excluded from the cash-shortfall test (Figure 4b), because a bank's cash needs come mainly from lending rather than from spending decisions.
+
+**Use of AI.** I used Claude, an AI assistant made by Anthropic, to help extract the figures from the web pages into spreadsheet (CSV) files, to help compile the CSV file. The writing and interpretation were done by me.
+
+**Analysis.** All analysis was carried out in R. The full code is in Appendix B, and the data files and the script that combines them (`build_data.R`) accompany this report.
+
+## Appendix B: The R code
+
+```{r appendix, ref.label=knitr::all_labels(), echo=TRUE, eval=FALSE}
+```
